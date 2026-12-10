@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>SF Express Waybill Tracking</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      font-family: system-ui, sans-serif;
+    }
+    body {
+      max-width: 700px;
+      margin: 40px auto;
+      padding: 0 20px;
+    }
+    .form-item {
+      margin-bottom: 16px;
+    }
+    label.field-label {
+      display: block;
+      margin-bottom: 6px;
+    }
+    input[type="text"],
+    input:not([type]) {
+      width: 100%;
+      padding: 8px 10px;
+      font-size: 16px;
+    }
+    .radio-group {
+      display: flex;
+      gap: 20px;
+      align-items: center;
+    }
+    .radio-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+    .toolbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .sort-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .sort-btn {
+      padding: 6px 12px;
+      cursor: pointer;
+      border: 1px solid #ccc;
+      background: #fff;
+      border-radius: 4px;
+    }
+    .sort-btn.active {
+      border-color: #007bff;
+      background: #007bff;
+      color: #fff;
+    }
+    button#submitBtn {
+      padding: 9px 20px;
+      cursor: pointer;
+    }
+    button#submitBtn:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+    .error {
+      color: #c33;
+      margin-top: 16px;
+    }
+    .result-wrap {
+      margin-top: 24px;
+    }
+    .track-item {
+      border-left: 3px solid #007bff;
+      padding-left: 14px;
+      margin-bottom: 14px;
+    }
+    .time {
+      color: #666;
+      font-size: 14px;
+    }
+    .status {
+      font-weight: bold;
+    }
+  </style>
+</head>
+<body>
+  <h2>SF Express Waybill Tracking</h2>
+  <div class="form-item">
+    <label class="field-label" for="trackingNo">Waybill Number</label>
+    <input id="trackingNo" placeholder="SF1234567890" autocomplete="off">
+  </div>
+  <div class="form-item">
+    <label class="field-label" for="phoneLast4">Last 4 Digits of Sender/Recipient Phone</label>
+    <input id="phoneLast4" placeholder="1234" maxlength="4" inputmode="numeric" autocomplete="off">
+  </div>
+  <div class="form-item">
+    <label class="field-label">Response Language</label>
+    <div class="radio-group">
+      <label class="radio-item">
+        <input type="radio" name="lang" value="zh-CN" checked> Chinese
+      </label>
+      <label class="radio-item">
+        <input type="radio" name="lang" value="en"> English
+      </label>
+    </div>
+  </div>
+
+  <div class="toolbar">
+    <button id="submitBtn">Track</button>
+    <div class="sort-group">
+      <span>Sort by Time:</span>
+      <button type="button" id="ascBtn" class="sort-btn active" data-order="asc">Ascending</button>
+      <button type="button" id="descBtn" class="sort-btn" data-order="desc">Descending</button>
+    </div>
+  </div>
+
+  <div class="error" id="errorBox"></div>
+  <div class="result-wrap" id="resultBox"></div>
+
+  <script>
+    const submitBtn = document.getElementById('submitBtn');
+    const errorBox = document.getElementById('errorBox');
+    const resultBox = document.getElementById('resultBox');
+    const ascBtn = document.getElementById('ascBtn');
+    const descBtn = document.getElementById('descBtn');
+
+    // Cache fetched tracks so toggling sort order does not re-request the API
+    let currentList = [];
+    let sortOrder = 'asc'; // 'asc' | 'desc'
+
+    function getSelectedLang() {
+      const checked = document.querySelector('input[name="lang"]:checked');
+      return checked ? checked.value : 'zh-CN';
+    }
+
+    function updateSortButtons() {
+      ascBtn.classList.toggle('active', sortOrder === 'asc');
+      descBtn.classList.toggle('active', sortOrder === 'desc');
+    }
+
+    function parseTime(timeStr) {
+      if (!timeStr) return 0;
+      // Normalize space separator for reliable Date parsing across browsers
+      const ts = Date.parse(String(timeStr).replace(' ', 'T'));
+      return Number.isNaN(ts) ? 0 : ts;
+    }
+
+    // Validate waybill format (starts with 'SF' followed by digits) and 4-digit phone suffix
+    function validateInputs(trackingNo, phoneLast4) {
+      if (!trackingNo) {
+        return 'Waybill number is required.';
+      }
+      if (!trackingNo.startsWith('SF')) {
+        return 'Waybill number must start with "SF".';
+      }
+      if (!/^SF\d{4,}$/.test(trackingNo)) {
+        return 'Waybill number must start with "SF" followed by at least 4 digits.';
+      }
+      if (!phoneLast4) {
+        return 'Last 4 digits of phone number are required.';
+      }
+      if (!/^\d{4}$/.test(phoneLast4)) {
+        return 'Phone suffix must be exactly 4 digits.';
+      }
+      return '';
+    }
+
+    function renderTrackList(list, order) {
+      if (!Array.isArray(list) || list.length === 0) {
+        resultBox.innerHTML = '<div>No tracking records found.</div>';
+        return;
+      }
+
+      const sorted = [...list].sort((a, b) => {
+        const diff = parseTime(a.acceptTime) - parseTime(b.acceptTime);
+        return order === 'asc' ? diff : -diff;
+      });
+
+      let html = '';
+      sorted.forEach((item) => {
+        html += `
+          <div class="track-item">
+            <div class="status">${item.secondaryStatusName || item.firstStatusName || ''}</div>
+            <div class="time">${item.acceptTime || ''} | ${item.acceptAddress || ''}</div>
+            <div>${item.remark || ''}</div>
+          </div>
+        `;
+      });
+      resultBox.innerHTML = html;
+    }
+
+    ascBtn.onclick = () => {
+      sortOrder = 'asc';
+      updateSortButtons();
+      if (currentList.length > 0) {
+        renderTrackList(currentList, sortOrder);
+      }
+    };
+
+    descBtn.onclick = () => {
+      sortOrder = 'desc';
+      updateSortButtons();
+      if (currentList.length > 0) {
+        renderTrackList(currentList, sortOrder);
+      }
+    };
+
+    submitBtn.onclick = async () => {
+      errorBox.textContent = '';
+      resultBox.innerHTML = '';
+      currentList = [];
+
+      // Uppercase 'sf' prefix for consistent waybill validation
+      const trackingNo = document.getElementById('trackingNo').value.trim().toUpperCase();
+      const phoneLast4 = document.getElementById('phoneLast4').value.trim();
+      const lang = getSelectedLang();
+
+      const validationError = validateInputs(trackingNo, phoneLast4);
+      if (validationError) {
+        errorBox.textContent = validationError;
+        return;
+      }
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Querying...';
+
+      try {
+        const res = await fetch('/api/sf/track', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ trackingNo, phoneLast4, lang })
+        });
+        const data = await res.json();
+
+        if (!res.ok || data.code !== 0) {
+          errorBox.textContent = data.msg || 'Query failed.';
+          return;
+        }
+
+        currentList = data.data || [];
+        renderTrackList(currentList, sortOrder);
+      } catch (err) {
+        errorBox.textContent = 'Network request error.';
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Track';
+      }
+    };
+  </script>
+</body>
+</html>
